@@ -1,0 +1,84 @@
+# Rebuilds the Henry Football Manager live data pack every week and publishes it with GitHub Pages.
+# Published address:  https://<your-github-name>.github.io/<this-repository-name>/live-pack.json
+# You can also run it by hand: Actions tab -> "Rebuild live data pack" -> Run workflow.
+name: Rebuild live data pack
+
+on:
+  schedule:
+    - cron: '17 4 * * 1'      # every Monday, 04:17 UTC (05:17 in Lagos)
+  workflow_dispatch:           # the "Run workflow" button
+
+concurrency:
+  group: live-pack
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write          # only to record the build date (keeps the weekly schedule from being switched off)
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: scripts/requirements.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install
+        run: pip install -r scripts/requirements.txt
+
+      - name: Build the pack from Wikipedia and Wikidata (about 10-20 minutes)
+        env:
+          HFM_CONTACT: https://github.com/${{ github.repository }}
+        run: |
+          mkdir -p site logs
+          python scripts/build_live_pack.py --fresh --out site/live-pack.json --log-dir logs
+
+      - name: Check the pack with the same code the game uses
+        run: node scripts/validate_live_pack.js site/live-pack.json www/data/db.json www/js/live180.js
+
+      - name: Make the small web page
+        run: |
+          touch site/.nojekyll
+          DATE=$(python -c "import json;print(json.load(open('site/live-pack.json'))['dataAsOf'])")
+          printf '<!doctype html><meta charset="utf-8"><title>Henry Football Manager data pack</title><p>Henry Football Manager live data pack, data as of %s. The game downloads <a href="live-pack.json">live-pack.json</a>.</p>\n' "$DATE" > site/index.html
+
+      - name: Keep the build log
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: logs/
+          retention-days: 30
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - name: Record the build date (counts as repository activity)
+        run: |
+          date -u +%Y-%m-%dT%H:%M:%SZ > last-build.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add last-build.txt
+          git commit -m "Weekly pack build $(cat last-build.txt)" || true
+          git push || true
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

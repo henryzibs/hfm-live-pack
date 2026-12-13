@@ -1,0 +1,1 @@
+{"minDb": "2026-11-02", "_note": "Oldest installed database build (db.json meta.built) that a published pack must still work with. The app accepts this build and any newer one. Raise it only if player/club ids stop being compatible with older installs. Leagues added to the database later do not require changing it: older apps simply skip records for clubs they do not have."}
